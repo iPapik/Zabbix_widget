@@ -46,3 +46,14 @@ if(process.argv[2]) {
  assert.equal(find('entry').length,d.metrics.length);
 }
 console.log('OK');
+const sample=[s('CPU 1 Temp','88'),s('CPU 2 Temp','87'),s('CPU 3 Temp','34'),
+ {...s('Processor','80','%'),role:'cpuutil'}, {...s('RAM','96','%'),role:'ramutil'},
+ {...s('C:','91','%'),role:'fsutil'},s('PSU1_Pin','230','W'),s('Inlet_Temp','20'),s('FAN1','1250','RPM')];
+W.draw(root,{host:'test',now:1000,metrics:sample,total:0,inventory:{t:999,arrays:[{controller:'C0',vd:'1',level:'RAID1',state:'Dgrd',drives:[{slot:'1:2',model:'Example',size:'2 TB',state:'Onln'}]}]}});
+assert.deepEqual(find('dial').map(t=>t.dataset.zone),['bad','warn','low','warn','bad','bad']);
+assert.equal(find('status')[0].textContent,'Деградация');
+assert.equal(find('cell').length,4);
+assert.equal(find('heading').at(-1).textContent,'Электропитание и воздух');
+assert.equal(classify(s('Memory_CUPS','0','reserved')).group,'bandwidth');
+assert.equal(classify(s('PSU1_Pin','250','')).label,'БП 1 · мощность на входе');
+assert.equal(classify(s('PSU1_Pin','250','')).text,'250 Вт');

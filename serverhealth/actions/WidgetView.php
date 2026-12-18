@@ -30,7 +30,7 @@ class WidgetView extends CControllerDashboardWidgetView {
         $all = API::Item()->get(['hostids' => [$id], 'filter' => ['status' => 0],
             'output' => ['itemid','name','key_','type','units','ipmi_sensor','master_itemid','value_type'],
             'selectTags' => ['tag','value']]);
-        $roles = ['cpu','memory','raidtemp','raid','disk','fan','power','inlet','outlet','psu','other','temp','cpuutil','ramutil'];
+        $roles = ['cpu','memory','raidtemp','raid','disk','fan','power','inlet','outlet','psu','other','temp','cpuutil','ramutil','fsutil'];
         $aliases = [];
         foreach (explode('|', (string) ($this->fields_values['aliases'] ?? '')) as $pair) {
             [$role,$target] = array_pad(explode('=', $pair, 2), 2, '');
@@ -38,8 +38,9 @@ class WidgetView extends CControllerDashboardWidgetView {
                 $aliases[trim($target)] = trim($role);
             }
         }
-        $fixed = ['system.cpu.util'=>'cpuutil', 'vm.memory.size[pused]'=>'ramutil'];
-        if ($raid !== '') {
+        $fixed = ['system.cpu.util'=>'cpuutil', 'vm.memory.size[pused]'=>'ramutil',
+            'vm.memory.util'=>'ramutil', 'serverhealth.raid'=>'inventory'];
+        if ($raid !== '' && $raid !== 'serverhealth.raid') {
             $fixed[$raid] = 'raid';
         }
         $sources = [];
@@ -73,16 +74,41 @@ class WidgetView extends CControllerDashboardWidgetView {
             }
             if ($sensor === '') $sensor = $row['name'];
             $role = $aliases[$key] ?? $aliases[$sensor] ?? $aliases[$row['name']] ?? $fixed[$key] ?? '';
+            if (preg_match('/^vfs\.fs\.(?:dependent\.)?size\[(.+),pused\]$/D', $key, $volume)) {
+                $sensor = trim($volume[1], '" ');
+                $role = 'fsutil';
+            }
+            if (preg_match('/serial[ _.-]*(number|no)|серийн|(?:^|[._ ])(locate|identify|sn)(?:$|[._ ])/iu', $sensor.' '.$key)) continue;
             if (!$isIpmi && $role === '' && !preg_match('/\bipmi\b/i', $row['name'])) continue;
             $selected[$row['itemid']] = ['id'=>$sensor, 'name'=>$row['name'], 'key'=>$key,
                 'unit'=>$row['units'], 'tag'=>$tag, 'role'=>$role,
                 'numeric'=>in_array((int) $row['value_type'], [0,3], true)];
         }
         $metrics = [];
+        $inventory = null;
         foreach (array_chunk(array_keys($selected), 400) as $ids) {
             $rows = API::Item()->get(['hostids'=>[$id], 'itemids'=>$ids,
                 'output'=>['itemid','state','lastvalue','lastclock']]);
             foreach ($rows as $row) {
+                $meta = $selected[$row['itemid']];
+                if ($meta['role'] === 'inventory') {
+                    $inventory = ['t'=>(int) $row['lastclock'], 'arrays'=>[]];
+                    $doc = json_decode((string) ($row['lastvalue'] ?? ''), true);
+                    if (!(int) $row['state'] && is_array($doc['arrays'] ?? null)) {
+                        foreach ($doc['arrays'] as $vd) {
+                            if (!is_array($vd) || !isset($vd['vd'])) continue;
+                            $array = self::pick($vd, ['controller','vd','level','size','state','expected']);
+                            $array['drives'] = [];
+                            foreach (is_array($vd['drives'] ?? null) ? $vd['drives'] : [] as $disk) {
+                                if (is_array($disk)) {
+                                    $array['drives'][] = self::pick($disk, ['slot','model','size','state','temperature']);
+                                }
+                            }
+                            $inventory['arrays'][] = $array;
+                        }
+                    }
+                    continue;
+                }
                 $metrics[] = $selected[$row['itemid']] + ['unsupported'=>(int) $row['state'] !== 0,
                     'v'=>mb_substr((string) ($row['lastvalue'] ?? ''),0,256),
                     't'=>(int) ($row['lastclock'] ?? 0)];
@@ -91,7 +117,17 @@ class WidgetView extends CControllerDashboardWidgetView {
         $events = API::Problem()->get(['hostids'=>[$id], 'recent'=>false,
             'output'=>['name','severity'], 'sortfield'=>'eventid', 'sortorder'=>'DESC']);
         usort($events, static fn($a,$b) => (int) $b['severity'] <=> (int) $a['severity']);
-        return ['host'=>$name, 'now'=>time(), 'metrics'=>$metrics, 'total'=>count($events),
+        return ['host'=>$name, 'now'=>time(), 'metrics'=>$metrics, 'inventory'=>$inventory, 'total'=>count($events),
             'events'=>array_slice($events,0,10)];
+    }
+
+    private static function pick(array $row, array $fields): array {
+        $out = [];
+        foreach ($fields as $field) {
+            if (isset($row[$field]) && is_scalar($row[$field])) {
+                $out[$field] = mb_substr((string) $row[$field], 0, 100);
+            }
+        }
+        return $out;
     }
 }

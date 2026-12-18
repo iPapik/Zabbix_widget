@@ -25,5 +25,8 @@ root.querySelector('details').open=true;
 root.querySelector('input').value='FAN1';
 widget.processUpdateResponse({hardware});
 if(!root.querySelector('details').open || root.querySelectorAll('.sh80-entry:not([hidden])').length!==1) throw Error('filter');
+hardware.metrics[0].v=92; widget.processUpdateResponse({hardware});
+const gauge=root.querySelector('.sh80-dial');
+if (getComputedStyle(gauge.querySelector('.sh80-needle')).backgroundColor!=='rgb(223, 69, 69)' || !getComputedStyle(gauge.querySelector('.sh80-fill')).backgroundImage.includes('rgb(223, 69, 69)')) throw Error('zone');
 root.dataset.test='passed';
 </script>

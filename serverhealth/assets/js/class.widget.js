@@ -29,7 +29,7 @@ class WidgetServerHealth extends CWidget {
         const age = now-s.t;
         const reason = s.unsupported ? 'Не поддерживается' : !s.t ? 'Нет истории' :
             !raw || /^(?:na|n\/a|null|unknown|unavailable)$/i.test(raw) ? 'Нет показаний' :
-            age > (['cpuutil','ramutil'].includes(s.role) ? 900 : s.numeric ? 4500 : 93600) ? 'Устарело' : '';
+            age > (['cpuutil','ramutil','fsutil'].includes(s.role) ? 900 : s.numeric ? 4500 : 93600) ? 'Устарело' : '';
         const value = !reason && numeric ? Number(raw.replace(',','.')) : null;
         const cpu = /\b(?:cpu|proc(?:essor)?|p[0-9]+|процессор)\s*\d*\b/.test(n);
         const mem = /dimm|memory|памят|\b(?:ram|mem)\d*\b/.test(n);
@@ -82,15 +82,30 @@ class WidgetServerHealth extends CWidget {
             group='state';label='Процессор'+suffix;
         }
         else if (/power state|pwr state/.test(id)) {group='state';label='Питание сервера';}
+        if (/^cpu cups$/.test(id)) {group='cups';label='Активность CPU · CUPS';}
+        if (/^memory cups$/.test(id)) {group='bandwidth';label='Канал памяти · CUPS';}
+        if (s.numeric && u==='%' && /(?:usage|utilization|busy|загрузка)/.test(id) && cpu && !mem) {
+            group='cpuutil'; label='Загрузка процессора'+suffix;
+        }
+        if (s.numeric && u==='%' && mem && /(?:memory used|ram used|used memory|занято памяти)/.test(id)) {
+            group='ramutil';label='Занято памяти';
+        }
+        if (/^(?:psu|ps)\s*\d+\s*(?:pin|pout|p in|p out|vin|vout|v in|v out)$/.test(id)) {
+            group='psu';
+            label='БП'+suffix+' · '+(/p\s*(?:in|out)$/.test(id)?'мощность':'напряжение')+(/out$/.test(id)?' на выходе':' на входе');
+        }
+        if (/^psu inlet temp$/.test(id)) { group='inlet';label='Воздух на входе БП'; }
+        if (/^mb inlet temp$/.test(id)) label='Воздух у системной платы';
         if (s.role) {
             group=s.role;
-            label=({cpuutil:'Загрузка процессора',ramutil:'Занято памяти',raid:'Состояние RAID',
+            label=({fsutil:'Том '+s.id,cpuutil:'Загрузка процессора',ramutil:'Занято памяти',raid:'Состояние RAID',
                 cpu:'Процессор'+suffix,memory:'Память'+suffix,power:'Потребление сервера',
                 inlet:'Воздух на входе',outlet:'Воздух на выходе',disk:'Отсек'+suffix})[group] || label;
         }
         const degree=/^(?:°?f|degrees? f|fahrenheit)$/.test(u)?'°F':/^(?:k|degrees? k|kelvin)$/.test(u)?'K':'°C';
         const temp = ['cpu','memory','raidtemp','inlet','outlet','temp','thermal'].includes(group) && (isTemp || s.role) && !/margin/.test(id);
-        const units = temp ? degree : /^(w|watts?|вт)$/.test(u)?'Вт':/^(v|volts?)$/.test(u)?'В':
+        const units = !u && /^psu\s*\d+\s*p\s*(in|out)$/.test(id)?'Вт':
+            !u && /^psu\s*\d+\s*v\s*(in|out)$/.test(id)?'В':temp ? degree : /^(w|watts?|вт)$/.test(u)?'Вт':/^(v|volts?)$/.test(u)?'В':
             /rpm/.test(u)?'об/мин':/util$/.test(group)?'%':s.unit;
         const c = value === null ? null : degree==='°F'?(value-32)*5/9:degree==='K'?value-273.15:value;
         let tone='plain', text=reason || raw;
@@ -136,24 +151,35 @@ class WidgetServerHealth extends CWidget {
             sum.dataset.tone=+data.events[0].severity>=4?'bad':'warn';
             for(const p of data.events) add(issues,'entry',p.name).dataset.tone=+p.severity>=4?'bad':'plain';
         }
-        if (!sensors.length) return add(root,'note','Нет элементов IPMI. Проверьте обнаружение датчиков в разделе «Последние данные».');
-        if (!sensors.some(s=>!s.reason && !s.group.endsWith('util'))) add(root,'note','Нет актуальных показаний оборудования').dataset.tone='warn';
+        if (!sensors.length && !data.inventory) return add(root,'note','Нет элементов IPMI. Проверьте обнаружение датчиков в разделе «Последние данные».');
+        if (!data.inventory && !sensors.some(s=>!s.reason && !s.group.endsWith('util'))) add(root,'note','Нет актуальных показаний оборудования').dataset.tone='warn';
         const gauges=add(root,'gauges');
         const dial=(s,title)=>{
             if (!s) return;
             const tile=add(gauges,'tile');
             tile.title=tip(s);
             add(tile,'caption',title);
-            if (s.c===null) return add(tile,'missing',s.reason || 'Нет числа');
+            const percent=['cpuutil','ramutil','fsutil','cups','bandwidth'].includes(s.group);
+            const val=percent?s.value:s.c;
+            if (val===null || !Number.isFinite(val) || (percent && (val<0 || val>100)))
+                return add(tile,'missing',s.reason || 'Нет данных');
             const gauge=add(tile,'dial');
-            const max=s.group==='raidtemp'?120:100;
-            const angle=270*Math.min(1,Math.max(0,s.c/max));
-            gauge.style.setProperty('--pos',angle+'deg');
+            const [max,warn,crit]=({cpu:[100,87,88],memory:[100,83,84],raidtemp:[120,100,102],
+                inlet:[60,42,45],outlet:[100,75,77],fsutil:[100,80,90]})[s.group] ||
+                (percent?[100,80,95]:[100,75,90]);
+            const ratio=Math.max(0,Math.min(1,val/max));
+            const tone=val>=crit?'bad':val>=warn?'warn':val<warn*.45?'low':val<warn*.75?'mid':'good';
+            gauge.dataset.zone=tone;
+            const degrees=x=>270*x/max+'deg';
+            for(const [key,v] of Object.entries({pos:270*ratio+'deg',low:degrees(warn*.45),mid:degrees(warn*.75),
+                warn:degrees(warn),crit:degrees(crit),active:'var(--sh-'+tone+')'})) gauge.style.setProperty('--'+key,v);
             add(gauge,'track');
             add(gauge,'fill');
             add(gauge,'needle');
-            add(gauge,'number',Math.round(s.c)+' °C');
-            gauge.title=tip(s)+'\nШкала 0–'+max+' °C · цвета ориентировочные';
+            const unit=['cups','bandwidth'].includes(s.group) && s.unit!=='%'?'':percent?' %':' °C';
+            add(gauge,'number',Number(val.toFixed(1)).toLocaleString('ru-RU')+unit);
+            if (tone==='warn'||tone==='bad') add(tile,'alert',tone==='bad'?'Критично':'Внимание').dataset.tone=tone;
+            gauge.title=tip(s)+'\nПороги шкалы '+warn+unit+' / '+crit+unit+' · не триггеры Zabbix';
         };
         const hottest=xs=>xs.sort((a,b)=>(b.c??-Infinity)-(a.c??-Infinity))[0];
         const cpus=list('cpu');
@@ -162,16 +188,56 @@ class WidgetServerHealth extends CWidget {
         dial(hottest(list('memory')),'Память · макс.');
         dial(hottest(list('raidtemp')),'Контроллер RAID');
         if (!gauges.children.length) for(const s of list('temp','inlet','outlet','thermal').filter(s=>!s.reason && !/margin/i.test(s.id)).slice(0,4)) dial(s,s.label);
+        const best=xs=>xs.find(s=>!s.reason && s.value!==null) || xs[0];
+        const loads=list('cpuutil');
+        if (loads.some(s=>!s.reason)) for (const s of loads) dial(s,s.label);
+        else if (list('cups').length) dial(best(list('cups')),'Активность CPU · CUPS');
+        else if (loads.length) dial(loads[0],loads[0].label);
+        const ram=best(list('ramutil'));
+        if (ram) dial(ram,ram.label);
+        else if (list('bandwidth').length) dial(best(list('bandwidth')),'Канал памяти · CUPS');
+        const volumes=new Map();
+        for (const s of list('fsutil')) if (!volumes.has(s.id)||volumes.get(s.id).reason) volumes.set(s.id,s);
+        for (const s of volumes.values()) dial(s,s.label);
         const rows=(parent,s,label)=>{
             const r=add(parent,'row');
             r.title=tip(s);
             add(r,'key',label||s.label);
             add(r,'value',s.text).dataset.tone=s.tone;
         };
-        const facts=list('cpuutil','ramutil','power','inlet','outlet','psu','raid');
-        if(facts.length) {
-            const block=add(root,'facts');
-            for(const s of facts) rows(block,s);
+        const raid=list('raid');
+        if (raid.length || data.inventory) {
+            const block=add(root,'section');
+            add(block,'heading','RAID-массивы');
+            for (const s of raid) rows(block,s,s.role==='raid'?s.label:s.id);
+            const inv=data.inventory;
+            if (inv && (!inv.t || data.now-inv.t>900 || !inv.arrays.length)) {
+                add(block,'note',inv.t && data.now-inv.t>900?'Сведения о RAID устарели':'Нет актуальных сведений о массивах').dataset.tone='warn';
+            }
+            else if (inv) for (const a of inv.arrays) {
+                const state=x=>{
+                    const v=String(x||'').trim();
+                    if (/^(optl|optimal|onln|online|ok)$/i.test(v)) return ['В норме','ok'];
+                    if (/^(rbld|rebuild.*)$/i.test(v)) return ['Восстановление','warn'];
+                    if (/^(dgrd|pdgd|.*degraded)$/i.test(v)) return ['Деградация','bad'];
+                    if (/^(offln|ofln|offline|failed|msng|missing|bad)$/i.test(v)) return [v,'bad'];
+                    return [v||'Неизвестно','plain'];
+                };
+                const box=add(block,'array',undefined,'details');
+                box.dataset.section='vd-'+a.controller+'-'+a.vd;
+                const [status,tone]=state(a.state);
+                const summary=add(box,'summary',[a.controller,'VD '+a.vd,a.level].filter(Boolean).join(' · '),'summary');
+                add(summary,'status',status,'span').dataset.tone=tone;
+                add(box,'note','Объём '+(a.size||'—')+' · Дисков '+a.drives.length+(a.expected?' из '+a.expected:''));
+                if (!a.drives.length) continue;
+                const table=add(box,'table');
+                for (const h of ['Слот','Модель','Объём','Состояние']) add(table,'column',h);
+                for (const disk of a.drives) {
+                    for (const k of ['slot','model','size']) add(table,'cell',disk[k]||'—');
+                    const [txt,color]=state(disk.state);
+                    add(table,'cell',txt+(disk.temperature?' · '+disk.temperature+' °C':'')).dataset.tone=color;
+                }
+            }
         }
         const disks=list('disk');
         if(disks.length) {
@@ -225,5 +291,12 @@ class WidgetServerHealth extends CWidget {
         search.addEventListener('input',()=>{
             for(const [card,name] of items) card.hidden=!name.includes(search.value.trim().toLowerCase());
         });
+        const facts=list('power','inlet','outlet','psu');
+        if(facts.length) {
+            const block=add(root,'section');
+            add(block,'heading','Электропитание и воздух');
+            const grid=add(block,'facts');
+            for(const s of facts) rows(grid,s);
+        }
     }
 }

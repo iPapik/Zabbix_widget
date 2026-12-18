@@ -26,3 +26,9 @@ $out=$load->invoke($widget,'1','test','vd.status');
 if (array_column($out['metrics'],'id')!==['CPU 1','Fan 1','test','test','test']) throw new Exception('selection');
 if (array_column($out['metrics'],'role')!==['','','','cpuutil','raid']) throw new Exception('roles');
 echo "OK\n";
+API::$items[] = array_replace(API::$items[4], ['itemid'=>10,'key_'=>'vfs.fs.dependent.size[C:,pused]']);
+API::$items[] = array_replace(API::$items[4], ['itemid'=>11,'key_'=>'serverhealth.raid','value_type'=>4,
+    'lastvalue'=>json_encode(['arrays'=>[['vd'=>'2','serial'=>'PRIVATE','drives'=>[['slot'=>'7','serial'=>'PRIVATE','model'=>'x']]]]])]);
+$out = $load->invoke($widget,'1','test','vd.status');
+if (end($out['metrics'])['role']!=='fsutil' || end($out['metrics'])['id']!=='C:') throw new Exception('filesystem');
+if (str_contains(json_encode($out),'PRIVATE') || $out['inventory']['arrays'][0]['drives'][0]['slot']!=='7') throw new Exception('inventory');

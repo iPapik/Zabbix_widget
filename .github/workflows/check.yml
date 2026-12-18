@@ -13,6 +13,7 @@ jobs:
           find serverhealth -name '*.php' -exec php -l {} \; | tee /tmp/lint
           test "$(grep -c 'No syntax errors' /tmp/lint)" = 4
           php tests/controller.php
+          pwsh -NoProfile -File tests/raid.ps1
           node tests/check.cjs
           bash -n update.sh
           python3 -m json.tool serverhealth/manifest.json
