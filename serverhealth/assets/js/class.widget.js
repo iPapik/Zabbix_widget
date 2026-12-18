@@ -23,7 +23,8 @@ class WidgetServerHealth extends CWidget {
         const clean = x=>String(x || '').replace(/([a-z])([A-Z])/g,'$1 $2')
             .toLowerCase().replace(/[_./,:()[\]-]+/g,' ').replace(/\s+/g,' ').trim();
         const id = clean(s.id), tag = clean(s.tag), n = id+' '+clean(s.name)+' '+tag;
-        const u = clean(s.unit).replace(/^!/,'');
+        const hint=String(s.name||'').match(/,\s*(watts?|volts?|rpm|degrees? [cfk]|°[cf]|%|[vw])\s*$/i);
+        const u = clean(s.unit || hint?.[1]).replace(/^!/,'');
         const raw = String(s.v ?? '').trim();
         const numeric = /^[-+]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?$/i.test(raw);
         const age = now-s.t;
@@ -73,7 +74,7 @@ class WidgetServerHealth extends CWidget {
             group='psu';label='Блок питания'+suffix+(/out/.test(id)?' · выход':' · вход');
         }
         else if (disk && !/virtual drive|virtual disk|logical drive|array|volume|массив/.test(n) && !/power|watt|voltage|backplane/.test(id)) {group='disk';label='Отсек'+suffix;}
-        else if (raid && /array|volume|virtual drive|virtual disk|logical drive|массив/.test(n)) {group='raid';label='Массив · '+label;}
+        else if ((raid && /array|volume|virtual drive|virtual disk|logical drive|массив|\bvd\s*\d+/.test(n)) || /^(?:(?:virtual|logical) (?:disk|drive)|vd)\s*\d+\s*(?:status|state|health)?$/.test(id)) {group='raid';label='Массив · '+label;}
         else if (psu && !fan) {group='state';label='Блок питания'+suffix;}
         else if (mem && /status|presence|error|ecc|состояние/.test(n) && !/cpu\s*\d+\s*[a-h]\d/.test(id)) {
             group='state';label=cpu?'Память процессора'+suffix:'Память · '+label;
@@ -104,13 +105,14 @@ class WidgetServerHealth extends CWidget {
         }
         const degree=/^(?:°?f|degrees? f|fahrenheit)$/.test(u)?'°F':/^(?:k|degrees? k|kelvin)$/.test(u)?'K':'°C';
         const temp = ['cpu','memory','raidtemp','inlet','outlet','temp','thermal'].includes(group) && (isTemp || s.role) && !/margin/.test(id);
-        const units = !u && /^psu\s*\d+\s*p\s*(in|out)$/.test(id)?'Вт':
+        const units = !u && group==='power'?'Вт':!u && /^psu\s*\d+\s*p\s*(in|out)$/.test(id)?'Вт':
             !u && /^psu\s*\d+\s*v\s*(in|out)$/.test(id)?'В':temp ? degree : /^(w|watts?|вт)$/.test(u)?'Вт':/^(v|volts?)$/.test(u)?'В':
             /rpm/.test(u)?'об/мин':/util$/.test(group)?'%':s.unit;
         const c = value === null ? null : degree==='°F'?(value-32)*5/9:degree==='K'?value-273.15:value;
         let tone='plain', text=reason || raw;
         if (!reason) {
             if (/^(?:no faults? (?:detected|present)|no errors?|ok|normal)$/i.test(raw)) text='В норме';
+            else if (/rebuild (?:in progress|started)|^rbld$/i.test(raw) && !/fail|fault|abort/i.test(raw)) {text='Восстановление';tone='warn';}
             else if (/predictive failure|failure predicted/i.test(raw)) {text='Прогноз отказа';tone='warn';}
             else if (/fault|fail|critical|power lost|input lost|uncorrectable|degraded|ошиб|отказ|сбой/i.test(raw)) {
                 tone='bad';text=/degraded/i.test(raw)?'Деградация':/input lost|power lost/i.test(raw)?'Потеря питания':'Ошибка · '+raw;

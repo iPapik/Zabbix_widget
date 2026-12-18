@@ -57,3 +57,6 @@ assert.equal(find('heading').at(-1).textContent,'Электропитание и
 assert.equal(classify(s('Memory_CUPS','0','reserved')).group,'bandwidth');
 assert.equal(classify(s('PSU1_Pin','250','')).label,'БП 1 · мощность на входе');
 assert.equal(classify(s('PSU1_Pin','250','')).text,'250 Вт');
+assert.equal(classify(s('VD 7 Status','Optimal','','',false)).group,'raid');
+assert.equal(classify(s('HDD2_Status','Rebuild In Progress','','',false)).text,'Восстановление');
+assert.equal(classify(s('Sys_Total_Power','616','')).text,'616 Вт');
