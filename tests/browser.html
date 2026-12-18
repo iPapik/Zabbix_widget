@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="../serverhealth/assets/css/widget.css">
+<style>body{font:13px Arial;color:#eee;background:#2b2b2b}main{height:760px}</style>
+<main class="sh80-root"></main>
+<script>class CWidget {processUpdateResponse(){}}</script>
+<script src="../serverhealth/assets/js/class.widget.js"></script>
+<script>
+const root=document.querySelector('main');
+const widget=new WidgetServerHealth();
+widget._body=document.body;
+const sensor=(id,v,unit='°C')=>({id,name:id,unit,key:'ipmi.value['+id+']',v,numeric:!!unit,t:1000});
+const hardware={host:'Demo',now:1000,total:0,events:[],metrics:[
+    sensor('CPU 1 Temp',26),sensor('CPU 2 Temp',32),sensor('DIMM A Temp',31),sensor('RAID Temp',44),
+    sensor('PSU1_Status','presence detected',''),sensor('FAN1',6000,'RPM'),
+    ...Array.from({length:24},(_,i)=>sensor('HDD'+i+'_Status','Drive Present',''))]};
+for (const width of [320,480,810]) {
+    root.style.width=width+'px';
+    widget.processUpdateResponse({hardware});
+    if (root.scrollWidth>root.clientWidth || root.querySelectorAll('.sh80-dial').length!==4 ||
+        root.querySelectorAll('.sh80-slot').length!==24 || root.querySelector('.sh80-dial').clientHeight<60)
+        throw Error('layout '+width);
+    if (!getComputedStyle(root.querySelector('.sh80-track')).backgroundImage.includes('conic-gradient')) throw Error('CSS');
+}
+root.querySelector('details').open=true;
+root.querySelector('input').value='FAN1';
+widget.processUpdateResponse({hardware});
+if(!root.querySelector('details').open || root.querySelectorAll('.sh80-entry:not([hidden])').length!==1) throw Error('filter');
+root.dataset.test='passed';
+</script>

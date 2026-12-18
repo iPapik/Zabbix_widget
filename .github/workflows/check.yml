@@ -16,3 +16,6 @@ jobs:
           node tests/check.cjs
           bash -n update.sh
           python3 -m json.tool serverhealth/manifest.json
+          bash tests/update.sh
+          google-chrome --headless --disable-gpu --dump-dom "file://$PWD/tests/browser.html" > /tmp/health.html
+          grep -q 'data-test="passed"' /tmp/health.html
