@@ -1,0 +1,18 @@
+name: Server Health checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          find serverhealth -name '*.php' -exec php -l {} \; | tee /tmp/lint
+          test "$(grep -c 'No syntax errors' /tmp/lint)" = 4
+          php tests/controller.php
+          node tests/check.cjs
+          bash -n update.sh
+          python3 -m json.tool serverhealth/manifest.json
